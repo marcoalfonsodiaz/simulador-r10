@@ -3,7 +3,8 @@ import { derive } from './lib/derive';
 import { widestKit, widestTele } from './lib/gear';
 import { normalize } from './lib/normalize';
 import { circleOfConfusionMm, depthOfField } from './lib/optics';
-import { presetSettings } from './lib/presets';
+import { customMode, presetSettings } from './lib/presets';
+import { shield } from './lib/shield';
 import { SHUTTERS } from './lib/stops';
 import { formatMeters, formatShutter } from './lib/format';
 
@@ -188,5 +189,82 @@ describe('formato', () => {
     expect(formatMeters(0.104)).toBe('10 cm');
     expect(formatMeters(2.15)).toBe('2,15 m');
     expect(formatMeters(Infinity)).toBe('∞');
+  });
+
+  it('rompe Sol y Calle para que iOS no los mande a Mapas', () => {
+    expect(shield('Sol')).toBe('S\u200bol');
+    expect(shield('Sol fuerte')).toBe('S\u200bol fuerte');
+    expect(shield('Calle')).toBe('C\u200balle');
+    expect(shield('Nublado')).toBe('Nublado');
+    expect(shield('Noche')).toBe('Noche');
+  });
+});
+
+describe('dial de la R10', () => {
+  it('P en sol deja el fotómetro cerca de cero con ISO bajo', () => {
+    const program = derive({ ...presetSettings('viaje'), mode: 'P', apertureAuto: true, shutterAuto: true, isoAuto: true, presetId: null });
+    expect(program.apertureIsAuto).toBe(true);
+    expect(program.shutterIsAuto).toBe(true);
+    expect(program.iso).toBe(100);
+    expect(Math.abs(program.meter)).toBeLessThan(0.35);
+    expect(program.aperture).toBeGreaterThanOrEqual(4.5);
+    expect(program.aperture).toBeLessThanOrEqual(22);
+  });
+
+  it('Tv a 1/1000 en sol calcula una abertura útil', () => {
+    const tv = derive({
+      ...presetSettings('calle'),
+      mode: 'Tv',
+      shutter: 1 / 1000,
+      apertureAuto: true,
+      shutterAuto: false,
+      isoAuto: true,
+      presetId: null,
+    });
+    expect(tv.shutter).toBeCloseTo(1 / 1000, 6);
+    expect(tv.aperture).toBe(5.6);
+    expect(tv.iso).toBe(100);
+    expect(Math.abs(tv.meter)).toBeLessThan(0.25);
+  });
+
+  it('A+ en sombra busca una velocidad más rápida que P', () => {
+    const base = { ...presetSettings('viaje'), scene: 'sombra' as const, presetId: null, apertureAuto: true, shutterAuto: true, isoAuto: true };
+    const program = derive({ ...base, mode: 'P' });
+    const auto = derive({ ...base, mode: 'A+' });
+    expect(auto.shutter).toBeLessThanOrEqual(program.shutter);
+    expect(Math.abs(auto.meter)).toBeLessThan(0.35);
+  });
+
+  it('Fv con todo fijo respeta los tres valores', () => {
+    const flex = derive({
+      ...presetSettings('fotogrametria'),
+      mode: 'Fv',
+      apertureAuto: false,
+      shutterAuto: false,
+      isoAuto: false,
+      presetId: null,
+    });
+    expect(flex.aperture).toBe(8);
+    expect(flex.shutter).toBeCloseTo(1 / 125, 6);
+    expect(flex.iso).toBe(100);
+  });
+
+  it('C1 carga el modo de motor y C2 el de fotogrametría', () => {
+    const c1 = derive(customMode('C1'));
+    expect(c1.settings.mode).toBe('C1');
+    expect(c1.settings.lensId).toBe('tele');
+    expect(c1.aperture).toBe(5.6);
+    expect(c1.shutter).toBeCloseTo(1 / 1000, 6);
+    expect(c1.settings.isoAuto).toBe(true);
+    expect(c1.settings.isoMax).toBe(6400);
+    expect(c1.iso).toBe(100);
+    const c2 = derive(customMode('C2'));
+    expect(c2.settings.mode).toBe('C2');
+    expect(c2.settings.lensId).toBe('kit');
+    expect(c2.focal).toBe(45);
+    expect(c2.aperture).toBe(8);
+    expect(c2.shutter).toBeCloseTo(1 / 125, 6);
+    expect(c2.iso).toBe(100);
+    expect(c2.isoIsAuto).toBe(false);
   });
 });

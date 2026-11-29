@@ -20,6 +20,12 @@ body {
 }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
+[hidden] { display: none !important; }
+a[x-apple-data-detectors] {
+  color: inherit !important;
+  text-decoration: none !important;
+  pointer-events: none !important;
+}
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 
 .app {
@@ -38,7 +44,40 @@ button { cursor: pointer; touch-action: manipulation; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
+  padding: calc(8px + env(safe-area-inset-top)) 14px 4px;
+}
+.dial {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 12px 2px;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+}
+.dial::-webkit-scrollbar { display: none; }
+.dial button {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  min-width: 52px;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: white;
+  font-weight: 800;
+  font-size: 16px;
+}
+.dial button.is-on {
+  background: var(--red);
+  color: white;
+  border-color: var(--red);
+}
+.mode-note {
+  margin: 2px 16px 4px;
+  min-height: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand h1 { margin: 0; font-size: 17px; letter-spacing: -0.02em; line-height: 1.1; }

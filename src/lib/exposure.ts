@@ -60,6 +60,8 @@ export interface SolveInput {
   isStops: number;
   sceneEv: number;
   isoMax: number;
+  /** When set, Auto ISO is off and only this ISO is used. */
+  isoFixed?: number;
 }
 
 /**
@@ -68,7 +70,7 @@ export interface SolveInput {
  * lower ISO. Never goes past the ISO cap.
  */
 export function solveAv(input: SolveInput): { shutter: number; iso: number } {
-  const isos = ISOS.filter((iso) => iso <= clampIso(input.isoMax, input.isoMax) + 1e-6);
+  const isos = isoChoices(input);
   const safe = handholdLimit(input.focal, input.isStops);
   let best = { shutter: timeFor(input, isos[0] ?? 100), iso: isos[0] ?? 100, score: Infinity };
   for (const iso of isos) {
@@ -81,6 +83,86 @@ export function solveAv(input: SolveInput): { shutter: number; iso: number } {
     if (score < best.score) best = { shutter, iso, score };
   }
   return { shutter: best.shutter, iso: best.iso };
+}
+
+function isoChoices(input: { isoMax: number; isoFixed?: number }): number[] {
+  if (input.isoFixed != null) return [clampIso(input.isoFixed, input.isoFixed)];
+  const cap = clampIso(input.isoMax, input.isoMax);
+  return ISOS.filter((iso) => iso <= cap + 1e-6);
+}
+
+/** Tv: the shutter stays, aperture and (unless fixed) ISO move to meet the light. */
+export function solveTv(input: {
+  shutter: number;
+  sceneEv: number;
+  isoMax: number;
+  apertures: readonly number[];
+  isoFixed?: number;
+}): { aperture: number; iso: number } {
+  const isos = isoChoices(input);
+  let best = { aperture: input.apertures[0] ?? 8, iso: isos[0] ?? 100, score: Infinity };
+  for (const iso of isos) {
+    const ideal = Math.sqrt(input.shutter * 2 ** input.sceneEv * (iso / 100));
+    const aperture = nearestAperture(input.apertures, ideal);
+    const error = Math.abs(meterStops(input.sceneEv, aperture, input.shutter, iso));
+    const visible = error < 0.1 ? 0 : error;
+    const score = visible * 10 + Math.log2(iso / 100) * 0.05;
+    if (score < best.score) best = { aperture, iso, score };
+  }
+  return { aperture: best.aperture, iso: best.iso };
+}
+
+/**
+ * P and A+, and Fv when abertura and velocidad are both Auto.
+ * `freeze` (A+) spends a little ISO to stay at 1/250 or faster.
+ */
+export function solveProgram(input: {
+  focal: number;
+  isStops: number;
+  sceneEv: number;
+  isoMax: number;
+  apertures: readonly number[];
+  isoFixed?: number;
+  bias: 'balanced' | 'freeze';
+}): { aperture: number; shutter: number; iso: number } {
+  const isos = isoChoices(input);
+  const safe = handholdLimit(input.focal, input.isStops);
+  const fastest = SHUTTERS[SHUTTERS.length - 1];
+  const slowest = SHUTTERS[0];
+  let best = {
+    aperture: input.apertures[0] ?? 8,
+    shutter: 1 / 125,
+    iso: isos[0] ?? 100,
+    score: Infinity,
+  };
+  for (const iso of isos) {
+    for (const aperture of input.apertures) {
+      const ideal = ((aperture * aperture) / 2 ** input.sceneEv) * (100 / iso);
+      const shutter = snapShutter(Math.min(slowest, Math.max(fastest, ideal)));
+      const error = Math.abs(meterStops(input.sceneEv, aperture, shutter, iso));
+      const visible = error < 0.1 ? 0 : error;
+      const slow = shutter > safe * 1.03 ? 1 : 0;
+      const motion = input.bias === 'freeze' && shutter > 1 / 250 ? 1 : 0;
+      const fromSweet = Math.abs(Math.log2(aperture / 8));
+      const score = visible * 10 + slow * 3 + motion * 1.5 + fromSweet * 0.35 + Math.log2(iso / 100) * 0.05;
+      if (score < best.score) best = { aperture, shutter, iso, score };
+    }
+  }
+  return { aperture: best.aperture, shutter: best.shutter, iso: best.iso };
+}
+
+function nearestAperture(apertures: readonly number[], ideal: number): number {
+  let best = apertures[0] ?? 8;
+  let bestScore = Infinity;
+  const target = Math.max(ideal, 0.1);
+  for (const aperture of apertures) {
+    const score = Math.abs(Math.log(aperture) - Math.log(target));
+    if (score < bestScore) {
+      best = aperture;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 export function solveManualAutoIso(

@@ -1,5 +1,5 @@
 import { normalize } from './normalize';
-import type { Settings } from './types';
+import { MODES, type Settings } from './types';
 
 const KEY = 'simulador-r10:v1';
 
@@ -10,7 +10,7 @@ export function loadSettings(): Settings | null {
     if (!raw) return null;
     const data = JSON.parse(raw) as Partial<Settings> | null;
     if (!data || (data.lensId !== 'kit' && data.lensId !== 'tele')) return null;
-    if (data.mode !== 'M' && data.mode !== 'Av') return null;
+    if (typeof data.mode !== 'string' || !(MODES as readonly string[]).includes(data.mode)) return null;
     return normalize(data as Settings);
   } catch {
     return null;

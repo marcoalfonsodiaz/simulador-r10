@@ -1,6 +1,6 @@
 import { aperturesFor, clampAperture, lensById, sceneById } from './gear';
 import { clampIso, snapIso, snapShutter } from './stops';
-import { MOTIFS, type LensId, type Mode, type Motif, type SceneId, type Settings } from './types';
+import { MODES, MOTIFS, type LensId, type Mode, type Motif, type SceneId, type Settings } from './types';
 
 export function normalize(input: Settings): Settings {
   const lensId: LensId = input.lensId === 'tele' ? 'tele' : 'kit';
@@ -12,7 +12,7 @@ export function normalize(input: Settings): Settings {
   if (typeof input.distance === 'number' && Number.isFinite(input.distance) && input.distance > 0) {
     distance = input.distance < mfd ? mfd : input.distance;
   }
-  const mode: Mode = input.mode === 'Av' ? 'Av' : 'M';
+  const mode: Mode = MODES.includes(input.mode) ? input.mode : 'Av';
   const scene: SceneId = sceneById(input.scene).id;
   const motif: Motif = MOTIFS.includes(input.motif) ? input.motif : 'viaje';
   const shutter = snapShutter(Number.isFinite(input.shutter) && input.shutter > 0 ? input.shutter : 1 / 125);
@@ -26,6 +26,8 @@ export function normalize(input: Settings): Settings {
     shutter,
     iso,
     isoAuto: Boolean(input.isoAuto),
+    apertureAuto: Boolean(input.apertureAuto),
+    shutterAuto: Boolean(input.shutterAuto),
     isoMax,
     distance,
     scene,

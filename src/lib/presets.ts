@@ -15,6 +15,8 @@ export interface Preset {
 
 const base = {
   isoAuto: true,
+  apertureAuto: false,
+  shutterAuto: true,
   isoMax: 6400,
   presetId: null,
 } satisfies Partial<Settings>;
@@ -93,6 +95,8 @@ export const PRESETS: readonly Preset[] = [
       shutter: 1 / 1000,
       iso: 100,
       isoAuto: true,
+      apertureAuto: false,
+      shutterAuto: false,
       isoMax: 6400,
       distance: 25,
       scene: 'sol',
@@ -165,6 +169,15 @@ export const PRESETS: readonly Preset[] = [
 export function presetById(id: string | null): Preset | null {
   if (!id) return null;
   return PRESETS.find((preset) => preset.id === id) ?? null;
+}
+
+export function customMode(which: 'C1' | 'C2'): Settings {
+  if (which === 'C1') {
+    const ready = presetSettings('motor');
+    return { ...ready, mode: 'C1', apertureAuto: false, shutterAuto: false, isoAuto: true };
+  }
+  const ready = presetSettings('fotogrametria');
+  return { ...ready, mode: 'C2', apertureAuto: false, shutterAuto: false, isoAuto: false };
 }
 
 export function presetSettings(id: string): Settings {

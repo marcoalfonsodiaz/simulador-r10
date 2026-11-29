@@ -29,6 +29,10 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cacheId: 'simulador-r10-v2',
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
         navigateFallback: 'index.html',
       },

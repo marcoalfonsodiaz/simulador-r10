@@ -1,12 +1,14 @@
 import { distanceEnds, distanceToSlider, sliderToDistance, stepDistance } from './lib/distance';
 import { derive } from './lib/derive';
+import { DIALS, dialById, exposureFlags } from './lib/dials';
 import { SCENES } from './lib/gear';
 import { formatAperture, formatEquiv, formatIso, formatMeter, formatMeters, formatShutter } from './lib/format';
 import { normalize } from './lib/normalize';
-import { PRESETS, presetSettings } from './lib/presets';
+import { customMode, PRESETS, presetSettings } from './lib/presets';
+import { shield } from './lib/shield';
 import { ISO_CAPS, ISOS, nearestIndex, SHUTTERS } from './lib/stops';
 import { loadSettings, saveSettings } from './lib/storage';
-import type { SceneId, Settings } from './lib/types';
+import type { Mode, SceneId, Settings } from './lib/types';
 import { sceneMarkup } from './scene';
 
 const LIGHT_ICON: Record<SceneId, string> = {
@@ -28,6 +30,11 @@ export function mount(root: HTMLElement): void {
   const svg = must<SVGSVGElement>(root, '#scene');
 
   const onClick = (event: Event) => {
+    const anchor = (event.target as HTMLElement | null)?.closest('a');
+    const href = anchor instanceof HTMLAnchorElement ? anchor.href : '';
+    if (anchor?.hasAttribute('x-apple-data-detectors') || href.startsWith('maps:') || /maps\.(apple|google)\.com/.test(href)) {
+      event.preventDefault();
+    }
     const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
@@ -37,10 +44,10 @@ export function mount(root: HTMLElement): void {
       root.querySelector<HTMLElement>('.preset.is-on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
       return;
     }
-    if (action === 'mode' && (target.dataset.value === 'M' || target.dataset.value === 'Av')) {
-      state.mode = target.dataset.value;
-      state.presetId = null;
+    if (action === 'mode' && target.dataset.value && dialById(target.dataset.value)) {
+      enterMode(target.dataset.value as Mode);
       commit();
+      root.querySelector<HTMLElement>('.dial button.is-on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
       return;
     }
     if (action === 'lens' && (target.dataset.value === 'kit' || target.dataset.value === 'tele')) {
@@ -57,9 +64,25 @@ export function mount(root: HTMLElement): void {
       commit();
       return;
     }
+    if (action === 'param-mode' && state.mode === 'Fv') {
+      const view = derive(state);
+      const fixed = target.dataset.value === 'fixed';
+      if (target.dataset.key === 'ap') {
+        state.apertureAuto = !fixed;
+        if (fixed) state.aperture = view.aperture;
+      }
+      if (target.dataset.key === 'shutter') {
+        state.shutterAuto = !fixed;
+        if (fixed) state.shutter = view.shutter;
+      }
+      state.presetId = null;
+      commit();
+      return;
+    }
     if (action === 'iso-mode') {
+      const manualOk = state.mode === 'M' || state.mode === 'C1' || state.mode === 'C2' || state.mode === 'Fv';
       if (target.dataset.value === 'auto') state.isoAuto = true;
-      if (target.dataset.value === 'manual' && state.mode === 'M') {
+      if (target.dataset.value === 'manual' && manualOk) {
         state.iso = derive(state).iso;
         state.isoAuto = false;
       }
@@ -94,7 +117,7 @@ export function mount(root: HTMLElement): void {
     if (next) state.aperture = next;
   });
   bindRange('shutter', () => {
-    if (state.mode === 'Av') return;
+    if (exposureFlags(state).shutterAuto) return;
     const next = SHUTTERS[Number(must<HTMLInputElement>(root, '#shutter').value)];
     if (next) state.shutter = next;
   });
@@ -125,12 +148,12 @@ export function mount(root: HTMLElement): void {
   function step(key: string, dir: -1 | 1): void {
     const view = derive(state);
     if (key === 'focal') state.focal = view.focal + dir;
-    if (key === 'ap') {
+    if (key === 'ap' && !view.apertureIsAuto) {
       const index = view.apertures.findIndex((value) => Math.abs(value - view.aperture) < 0.05);
       const next = view.apertures[clampIndex(index + dir, view.apertures.length)];
       if (next) state.aperture = next;
     }
-    if (key === 'shutter' && state.mode === 'M') {
+    if (key === 'shutter' && !view.shutterIsAuto) {
       const index = nearestIndex(SHUTTERS, view.shutter);
       state.shutter = SHUTTERS[clampIndex(index + dir, SHUTTERS.length)];
     }
@@ -148,6 +171,39 @@ export function mount(root: HTMLElement): void {
     commit();
   }
 
+  function enterMode(mode: Mode): void {
+    const view = derive(state);
+    if (mode === 'C1' || mode === 'C2') {
+      state = customMode(mode);
+      return;
+    }
+    state.aperture = view.aperture;
+    state.shutter = view.shutter;
+    state.iso = view.iso;
+    state.mode = mode;
+    state.presetId = null;
+    if (mode === 'A+' || mode === 'P') {
+      state.apertureAuto = true;
+      state.shutterAuto = true;
+      state.isoAuto = true;
+    } else if (mode === 'Tv') {
+      state.apertureAuto = true;
+      state.shutterAuto = false;
+      state.isoAuto = true;
+    } else if (mode === 'Av') {
+      state.apertureAuto = false;
+      state.shutterAuto = true;
+      state.isoAuto = true;
+    } else if (mode === 'M') {
+      state.apertureAuto = false;
+      state.shutterAuto = false;
+    } else {
+      state.apertureAuto = view.apertureIsAuto;
+      state.shutterAuto = view.shutterIsAuto;
+      state.isoAuto = view.isoIsAuto;
+    }
+  }
+
   function commit(): void {
     state = normalize(state);
     saveSettings(state);
@@ -156,10 +212,10 @@ export function mount(root: HTMLElement): void {
 
   function paint(): void {
     const view = derive(state);
-    press('#mode-m', state.mode === 'M');
-    press('#mode-av', state.mode === 'Av');
-    text('#mode-pill', state.mode === 'Av' ? 'Av' : 'M');
-    text('#scene-pill', view.sceneLabel);
+    for (const dial of DIALS) press(`#${modeDomId(dial.id)}`, state.mode === dial.id);
+    text('#mode-pill', state.mode);
+    text('#mode-note', DIALS.find((dial) => dial.id === state.mode)?.note ?? '');
+    text('#scene-pill', shield(view.sceneLabel));
     text(
       '#hud-exp',
       `${view.focal} mm · ${formatAperture(view.aperture)} · ${formatShutter(view.shutter)} · ISO ${formatIso(view.iso)}${view.isoIsAuto ? ' A' : ''}`,
@@ -213,31 +269,44 @@ export function mount(root: HTMLElement): void {
 
     const apIndex = Math.max(0, view.apertures.findIndex((value) => Math.abs(value - view.aperture) < 0.05));
     text('#ap-val', formatAperture(view.aperture));
-    text('#ap-note', `En ${view.focal} mm la máxima es ${formatAperture(view.widest)} y la mínima ${formatAperture(view.smallest)}.`);
+    toggle('#ap-badge', view.apertureIsAuto);
+    text('#ap-note', view.apertureIsAuto
+      ? 'Auto · dentro del rango de este zoom.'
+      : `En ${view.focal} mm la máxima es ${formatAperture(view.widest)} y la mínima ${formatAperture(view.smallest)}.`);
     text('#ap-min', formatAperture(view.widest));
     text('#ap-max', formatAperture(view.smallest));
     setRange('ap', String(apIndex), String(view.apertures.length - 1), '0');
-    disable('#ap-dec', apIndex <= 0);
-    disable('#ap-inc', apIndex >= view.apertures.length - 1);
+    const apInput = must<HTMLInputElement>(root, '#ap');
+    apInput.disabled = view.apertureIsAuto;
+    must<HTMLElement>(root, '#card-ap').classList.toggle('is-locked', view.apertureIsAuto);
+    disable('#ap-dec', view.apertureIsAuto || apIndex <= 0);
+    disable('#ap-inc', view.apertureIsAuto || apIndex >= view.apertures.length - 1);
+    toggle('#ap-lock', state.mode === 'Fv');
+    press('#ap-auto', view.apertureIsAuto);
+    press('#ap-fixed', !view.apertureIsAuto);
 
     const shutterIndex = nearestIndex(SHUTTERS, view.shutter);
     text('#shutter-val', formatShutter(view.shutter));
-    toggle('#shutter-badge', view.settings.mode === 'Av');
-    text('#shutter-note', view.settings.mode === 'Av' ? `Av elige la velocidad para «${view.sceneLabel}».` : '');
+    toggle('#shutter-badge', view.shutterIsAuto);
+    text('#shutter-note', shutterNote(state.mode, view.sceneLabel, view.shutterIsAuto));
     setRange('shutter', String(shutterIndex), String(SHUTTERS.length - 1), '0');
     const shutterInput = must<HTMLInputElement>(root, '#shutter');
-    shutterInput.disabled = view.settings.mode === 'Av';
-    must<HTMLElement>(root, '#card-shutter').classList.toggle('is-locked', view.settings.mode === 'Av');
-    disable('#shutter-dec', view.settings.mode === 'Av' || shutterIndex <= 0);
-    disable('#shutter-inc', view.settings.mode === 'Av' || shutterIndex >= SHUTTERS.length - 1);
+    shutterInput.disabled = view.shutterIsAuto;
+    must<HTMLElement>(root, '#card-shutter').classList.toggle('is-locked', view.shutterIsAuto);
+    disable('#shutter-dec', view.shutterIsAuto || shutterIndex <= 0);
+    disable('#shutter-inc', view.shutterIsAuto || shutterIndex >= SHUTTERS.length - 1);
+    toggle('#shutter-lock', state.mode === 'Fv');
+    press('#shutter-auto', view.shutterIsAuto);
+    press('#shutter-fixed', !view.shutterIsAuto);
 
+    const isoManualOk = state.mode === 'M' || state.mode === 'C1' || state.mode === 'C2' || state.mode === 'Fv';
     const isoList = view.isoIsAuto ? ISO_CAPS : ISOS;
     const isoIndex = nearestIndex(isoList, view.isoIsAuto ? state.isoMax : view.iso);
     text('#iso-val', formatIso(view.iso));
     toggle('#iso-badge', view.isoIsAuto);
     press('#iso-auto', view.isoIsAuto);
     press('#iso-manual', !view.isoIsAuto);
-    disable('#iso-manual', view.settings.mode === 'Av');
+    disable('#iso-manual', !isoManualOk);
     text('#iso-note', view.isoIsAuto ? `Tope ${formatIso(state.isoMax)}. El número de arriba es el ISO que saldrá.` : '');
     text('#iso-min', view.isoIsAuto ? '200' : '100');
     text('#iso-max', '32000');
@@ -281,11 +350,11 @@ function shell(): string {
           <p>EOS R10 · APS-C</p>
         </div>
       </div>
-      <div class="mode" role="group" aria-label="Modo de exposición">
-        <button type="button" id="mode-m" data-action="mode" data-value="M" aria-label="Manual">M</button>
-        <button type="button" id="mode-av" data-action="mode" data-value="Av" aria-label="Prioridad a la abertura">Av</button>
-      </div>
     </header>
+    <div class="dial" role="group" aria-label="Dial de modos">
+      ${DIALS.map((dial) => `<button type="button" id="${modeDomId(dial.id)}" data-action="mode" data-value="${dial.id}" aria-label="${escapeHtml(dial.note)}">${dial.label}</button>`).join('')}
+    </div>
+    <p class="mode-note" id="mode-note"></p>
     <section class="finder" aria-label="Vista previa">
       <div class="scene-filter" id="scene-filter"></div>
       <div class="clip-high"></div>
@@ -342,10 +411,10 @@ function shell(): string {
       <section class="card">
         <span class="card-label">Luz de la escena</span>
         <div class="lights" role="group" aria-label="Luz de la escena">
-          ${SCENES.map((scene) => `<button type="button" class="light" id="light-${scene.id}" data-action="light" data-value="${scene.id}" aria-label="${scene.label}">${LIGHT_ICON[scene.id]}<span>${scene.short}</span></button>`).join('')}
+          ${SCENES.map((scene) => `<button type="button" class="light" id="light-${scene.id}" data-action="light" data-value="${scene.id}" aria-label="${escapeHtml(scene.label)}"><span class="light-ico" aria-hidden="true">${LIGHT_ICON[scene.id]}</span><span>${shield(scene.short)}</span></button>`).join('')}
         </div>
       </section>
-      ${sliderCard('ap', 'Abertura', 'Abertura')}
+      ${sliderCard('ap', 'Abertura', 'Abertura', true)}
       ${sliderCard('shutter', 'Velocidad', 'Velocidad de obturación', true)}
       <section class="card" id="card-iso">
         <div class="ctrl-head">
@@ -364,10 +433,10 @@ function shell(): string {
         <div class="ends"><span id="iso-min">100</span><span id="iso-max">32000</span></div>
         <p class="note" id="iso-note"></p>
       </section>
-      <p class="foot">CoC 0,019 mm · recorte 1,6× · el cuerpo no tiene IBIS. La luz «Noche» es cielo estrellado.</p>
+      <p class="foot">CoC 0,019 mm · recorte 1,6× · el cuerpo no tiene IBIS. La luz «Noche» es cielo estrellado. <span id="build">v2</span></p>
     </div>
     <nav class="presets" aria-label="Preajustes">
-      ${PRESETS.map((preset) => `<button type="button" class="preset" id="preset-${preset.id}" data-action="preset" data-id="${preset.id}" aria-label="${preset.title}">${preset.label}</button>`).join('')}
+      ${PRESETS.map((preset) => `<button type="button" class="preset" id="preset-${preset.id}" data-action="preset" data-id="${preset.id}" aria-label="${escapeHtml(preset.title)}">${shield(preset.label)}</button>`).join('')}
     </nav>
   </div>`;
 }
@@ -376,12 +445,20 @@ function stat(id: string, label: string, title?: string): string {
   return `<div class="stat"${title ? ` title="${title}"` : ''}><span>${label}</span><b id="${id}">—</b></div>`;
 }
 
-function sliderCard(id: string, label: string, aria: string, badge = false): string {
+function sliderCard(id: string, label: string, aria: string, fvToggle = false): string {
+  const badge = id === 'focal' || id === 'dist' ? '' : `<i class="badge" id="${id}-badge">Auto</i>`;
+  const lock = fvToggle
+    ? `<div class="seg" id="${id}-lock" hidden>
+        <button type="button" id="${id}-auto" data-action="param-mode" data-key="${id}" data-value="auto">Auto</button>
+        <button type="button" id="${id}-fixed" data-action="param-mode" data-key="${id}" data-value="fixed">Fijo</button>
+      </div>`
+    : '';
   return `<section class="card" id="card-${id}">
     <div class="ctrl-head">
       <span class="ctrl-label" id="${id}-label">${label}</span>
-      <span class="ctrl-value"><span id="${id}-val"></span>${badge ? `<i class="badge" id="${id}-badge">Auto</i>` : ''}</span>
+      <span class="ctrl-value"><span id="${id}-val"></span>${badge}</span>
     </div>
+    ${lock}
     <div class="ctrl-row">
       <button type="button" class="step" id="${id}-dec" data-action="step" data-key="${id}" data-dir="-1" aria-label="Bajar ${label}">−</button>
       <input id="${id}" type="range" min="0" max="1" step="1" aria-label="${aria}"/>
@@ -390,6 +467,18 @@ function sliderCard(id: string, label: string, aria: string, badge = false): str
     <div class="ends"><span id="${id}-min"></span><span id="${id}-max"></span></div>
     <p class="note" id="${id}-note"></p>
   </section>`;
+}
+
+function modeDomId(id: Mode): string {
+  return `mode-${id === 'A+' ? 'aplus' : id}`;
+}
+
+function shutterNote(mode: Mode, sceneLabel: string, auto: boolean): string {
+  if (!auto) return '';
+  if (mode === 'Tv') return '';
+  if (mode === 'A+') return `A+ la calcula para «${sceneLabel}».`;
+  if (mode === 'P') return `P la empareja con la abertura para «${sceneLabel}».`;
+  return `Auto para «${sceneLabel}».`;
 }
 
 function syncScene(svg: SVGSVGElement, state: Settings): void {

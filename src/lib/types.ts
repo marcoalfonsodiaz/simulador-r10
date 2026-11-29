@@ -1,5 +1,8 @@
 export type LensId = 'kit' | 'tele';
-export type Mode = 'M' | 'Av';
+/** Still-photo positions on the EOS R10 dial, in dial order. Bulb and movie stay off this tool. */
+export type Mode = 'A+' | 'Fv' | 'P' | 'Tv' | 'Av' | 'M' | 'C1' | 'C2';
+
+export const MODES: readonly Mode[] = ['A+', 'Fv', 'P', 'Tv', 'Av', 'M', 'C1', 'C2'];
 export type SceneId = 'sol' | 'nublado' | 'sombra' | 'atardecer' | 'interior' | 'noche';
 export type Motif =
   | 'retrato'
@@ -20,6 +23,9 @@ export interface Settings {
   /** Manual ISO. Ignored while Auto ISO is active. */
   iso: number;
   isoAuto: boolean;
+  /** Fv uses these. The other dial positions force them. */
+  apertureAuto: boolean;
+  shutterAuto: boolean;
   isoMax: number;
   /** Focus distance in meters. null means infinity. */
   distance: number | null;
